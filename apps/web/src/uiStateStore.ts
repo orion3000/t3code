@@ -36,6 +36,7 @@ export interface PersistedUiState {
   muteRemoteEnvironmentNotifications?: boolean;
   mutedEnvironmentIds?: string[];
   unmutedRemoteEnvironmentIds?: string[];
+  environmentDisplayNames?: Record<string, string>;
   threadChangedFilesExpansionVersion?: number;
   threadChangedFilesExpandedById?: Record<string, Record<string, boolean>>;
   pullRequestMergeMethod?: string;
@@ -51,6 +52,8 @@ export interface UiProjectState {
   muteRemoteEnvironmentNotifications: boolean;
   mutedEnvironmentIds: string[];
   unmutedRemoteEnvironmentIds: string[];
+  environmentDisplayNames: Record<string, string>;
+  fleetEnvironmentLabelsByHost: Record<string, string>;
 }
 
 export interface UiThreadState {
@@ -79,6 +82,8 @@ const initialState: UiState = {
   muteRemoteEnvironmentNotifications: true,
   mutedEnvironmentIds: [],
   unmutedRemoteEnvironmentIds: [],
+  environmentDisplayNames: {},
+  fleetEnvironmentLabelsByHost: {},
   threadLastVisitedAtById: {},
   threadChangedFilesExpandedById: {},
   defaultAdvertisedEndpointKey: null,
@@ -117,6 +122,40 @@ function sanitizeBooleanRecord(value: unknown): Record<string, boolean> {
 
 function sanitizeOptionalKey(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function sanitizeStringRecord(
+  value: unknown,
+  options?: { readonly lowercaseKeys?: boolean },
+): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return {};
+  }
+  const result: Record<string, string> = {};
+  for (const [rawKey, rawVal] of Object.entries(value)) {
+    if (typeof rawVal !== "string") {
+      continue;
+    }
+    const key = options?.lowercaseKeys ? rawKey.trim().toLowerCase() : rawKey.trim();
+    const trimmedVal = rawVal.trim();
+    if (key.length > 0 && trimmedVal.length > 0) {
+      result[key] = trimmedVal;
+    }
+  }
+  return result;
+}
+
+function readFleetEnvironmentLabels(): Record<string, string> {
+  if (typeof window === "undefined") {
+    return {};
+  }
+  try {
+    return sanitizeStringRecord(window.desktopBridge?.getFleetEnvironmentLabels?.(), {
+      lowercaseKeys: true,
+    });
+  } catch {
+    return {};
+  }
 }
 
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
@@ -190,6 +229,8 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
     unmutedRemoteEnvironmentIds: sanitizeStringArray(parsed.unmutedRemoteEnvironmentIds).filter(
       isEnvironmentId,
     ),
+    environmentDisplayNames: sanitizeStringRecord(parsed.environmentDisplayNames),
+    fleetEnvironmentLabelsByHost: readFleetEnvironmentLabels(),
     pullRequestMergeMethod: isPullRequestMergeMethod(parsed.pullRequestMergeMethod)
       ? parsed.pullRequestMergeMethod
       : initialState.pullRequestMergeMethod,
@@ -197,8 +238,9 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
 }
 
 function readPersistedState(): UiState {
+  const fleetEnvironmentLabelsByHost = readFleetEnvironmentLabels();
   if (typeof window === "undefined") {
-    return initialState;
+    return { ...initialState, fleetEnvironmentLabelsByHost };
   }
   try {
     const raw = window.localStorage.getItem(PERSISTED_STATE_KEY);
@@ -210,11 +252,11 @@ function readPersistedState(): UiState {
         }
         return parsePersistedState(JSON.parse(legacyRaw) as PersistedUiState);
       }
-      return initialState;
+      return { ...initialState, fleetEnvironmentLabelsByHost };
     }
     return parsePersistedState(JSON.parse(raw) as PersistedUiState);
   } catch {
-    return initialState;
+    return { ...initialState, fleetEnvironmentLabelsByHost };
   }
 }
 
@@ -265,6 +307,7 @@ export function persistState(state: UiState): void {
         muteRemoteEnvironmentNotifications: state.muteRemoteEnvironmentNotifications,
         mutedEnvironmentIds: state.mutedEnvironmentIds,
         unmutedRemoteEnvironmentIds: state.unmutedRemoteEnvironmentIds,
+        environmentDisplayNames: state.environmentDisplayNames,
         // Older clients read only this field.
         sidebarProjectScopeKey:
           state.sidebarProjectScopeKeys.length === 1
@@ -482,6 +525,8 @@ interface UiStateStore extends UiState {
     readonly mutedEnvironmentIds: readonly string[];
     readonly unmutedRemoteEnvironmentIds: readonly string[];
   }) => void;
+  setEnvironmentDisplayName: (environmentId: string, displayName: string | null) => void;
+  refreshFleetEnvironmentLabels: () => void;
   setPullRequestMergeMethod: (method: PullRequestMergeMethod) => void;
   setProjectExpanded: (projectIds: string | readonly string[], expanded: boolean) => void;
   reorderProjects: (
@@ -525,6 +570,31 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
       unmutedRemoteEnvironmentIds: sanitizeStringArray(input.unmutedRemoteEnvironmentIds).filter(
         isEnvironmentId,
       ),
+    }),
+  setEnvironmentDisplayName: (environmentId, displayName) =>
+    set((state) => {
+      const key = environmentId.trim();
+      if (!key) {
+        return state;
+      }
+      const trimmed = displayName?.trim() ?? "";
+      const next = { ...state.environmentDisplayNames };
+      if (trimmed.length === 0) {
+        if (!(key in next)) {
+          return state;
+        }
+        delete next[key];
+      } else {
+        if (next[key] === trimmed) {
+          return state;
+        }
+        next[key] = trimmed;
+      }
+      return { environmentDisplayNames: next };
+    }),
+  refreshFleetEnvironmentLabels: () =>
+    set({
+      fleetEnvironmentLabelsByHost: readFleetEnvironmentLabels(),
     }),
   setPullRequestMergeMethod: (method) => set((state) => setPullRequestMergeMethod(state, method)),
   setProjectExpanded: (projectIds, expanded) =>

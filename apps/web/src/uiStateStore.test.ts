@@ -26,6 +26,8 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     muteRemoteEnvironmentNotifications: true,
     mutedEnvironmentIds: [],
     unmutedRemoteEnvironmentIds: [],
+    environmentDisplayNames: {},
+    fleetEnvironmentLabelsByHost: {},
     threadLastVisitedAtById: {},
     threadChangedFilesExpandedById: {},
     defaultAdvertisedEndpointKey: null,
@@ -147,6 +149,8 @@ describe("parsePersistedState", () => {
       muteRemoteEnvironmentNotifications: true,
       mutedEnvironmentIds: [],
       unmutedRemoteEnvironmentIds: [],
+      environmentDisplayNames: {},
+      fleetEnvironmentLabelsByHost: {},
       pullRequestMergeMethod: "merge",
       threadChangedFilesExpandedById: {
         "environment:thread-1": {
@@ -265,6 +269,7 @@ describe("uiStateStore persistence", () => {
       muteRemoteEnvironmentNotifications: true,
       mutedEnvironmentIds: [],
       unmutedRemoteEnvironmentIds: [],
+      environmentDisplayNames: {},
       threadChangedFilesExpansionVersion: 2,
       threadChangedFilesExpandedById: {
         "environment:thread-1": {

@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   connectionCatalogDisplayUrl,
   hasRelayRoute,
+  type ConnectionCatalogEntry,
   type EnvironmentPresentation as BaseEnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
 import { Discovery } from "@t3tools/client-runtime/relay";
@@ -11,6 +12,8 @@ import { useState } from "react";
 
 import { environmentCatalog } from "../connection/catalog";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { resolveEnvironmentDisplayLabel } from "../teamEnvironmentPreferences";
+import { useUiStateStore } from "../uiStateStore";
 import {
   environmentPresentations,
   environmentSummaries,
@@ -23,19 +26,46 @@ import { usePreparedConnection } from "./session";
 export interface EnvironmentPresentation extends BaseEnvironmentPresentation {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly originalLabel?: string;
   readonly displayUrl: string | null;
   readonly relayManaged: boolean;
+}
+
+function collectCatalogCandidateUrls(entry: ConnectionCatalogEntry): string[] {
+  const urls: string[] = [];
+  const primaryDisplayUrl = connectionCatalogDisplayUrl(entry);
+  if (primaryDisplayUrl) {
+    urls.push(primaryDisplayUrl);
+  }
+  for (const route of entry.alternateRoutes ?? []) {
+    if (Option.isSome(route.profile) && route.profile.value._tag === "BearerConnectionProfile") {
+      urls.push(route.profile.value.httpBaseUrl);
+    }
+  }
+  return urls;
 }
 
 function projectEnvironmentPresentation(
   environmentId: EnvironmentId,
   presentation: BaseEnvironmentPresentation,
+  customDisplayNames: Readonly<Record<string, string>>,
+  fleetLabelsByHost: Readonly<Record<string, string>>,
 ): EnvironmentPresentation {
+  const displayUrl = connectionCatalogDisplayUrl(presentation.entry);
+  const originalLabel = presentation.entry.target.label;
+  const label = resolveEnvironmentDisplayLabel({
+    environmentId,
+    originalLabel,
+    candidateUrls: collectCatalogCandidateUrls(presentation.entry),
+    customDisplayNames,
+    fleetLabelsByHost,
+  });
   return {
     ...presentation,
     environmentId,
-    label: presentation.entry.target.label,
-    displayUrl: connectionCatalogDisplayUrl(presentation.entry),
+    label,
+    originalLabel,
+    displayUrl,
     relayManaged: hasRelayRoute(presentation.entry),
   };
 }
@@ -44,9 +74,16 @@ export function useEnvironments() {
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const networkStatus = useAtomValue(environmentCatalog.networkStatusValueAtom);
   const presentationById = useAtomValue(environmentPresentations.presentationsAtom);
+  const customDisplayNames = useUiStateStore((state) => state.environmentDisplayNames);
+  const fleetLabelsByHost = useUiStateStore((state) => state.fleetEnvironmentLabelsByHost);
 
   const environments = [...presentationById.entries()].map(([environmentId, presentation]) =>
-    projectEnvironmentPresentation(environmentId, presentation),
+    projectEnvironmentPresentation(
+      environmentId,
+      presentation,
+      customDisplayNames,
+      fleetLabelsByHost,
+    ),
   );
 
   return {
@@ -81,16 +118,32 @@ export function readEnvironment(environmentId: EnvironmentId): EnvironmentPresen
   const presentation = appAtomRegistry
     .get(environmentPresentations.presentationsAtom)
     .get(environmentId);
-  return presentation ? projectEnvironmentPresentation(environmentId, presentation) : null;
+  if (!presentation) {
+    return null;
+  }
+  const { environmentDisplayNames, fleetEnvironmentLabelsByHost } = useUiStateStore.getState();
+  return projectEnvironmentPresentation(
+    environmentId,
+    presentation,
+    environmentDisplayNames,
+    fleetEnvironmentLabelsByHost,
+  );
 }
 
 export function useEnvironment(
   environmentId: EnvironmentId | null,
 ): EnvironmentPresentation | null {
   const { presentation } = useEnvironmentPresentation(environmentId);
+  const customDisplayNames = useUiStateStore((state) => state.environmentDisplayNames);
+  const fleetLabelsByHost = useUiStateStore((state) => state.fleetEnvironmentLabelsByHost);
   return environmentId === null || presentation === null
     ? null
-    : projectEnvironmentPresentation(environmentId, presentation);
+    : projectEnvironmentPresentation(
+        environmentId,
+        presentation,
+        customDisplayNames,
+        fleetLabelsByHost,
+      );
 }
 
 export function usePrimaryEnvironment(): EnvironmentPresentation | null {
@@ -119,7 +172,24 @@ export function useRetainedRelayEnvironments() {
 }
 
 export function useEnvironmentIdentities() {
-  return useAtomValue(environmentSummaries.identitiesAtom);
+  const identities = useAtomValue(environmentSummaries.identitiesAtom);
+  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
+  const customDisplayNames = useUiStateStore((state) => state.environmentDisplayNames);
+  const fleetLabelsByHost = useUiStateStore((state) => state.fleetEnvironmentLabelsByHost);
+
+  return identities.map((identity) => {
+    const entry = catalog.entries.get(identity.environmentId);
+    return {
+      environmentId: identity.environmentId,
+      label: resolveEnvironmentDisplayLabel({
+        environmentId: identity.environmentId,
+        originalLabel: identity.label,
+        candidateUrls: entry ? collectCatalogCandidateUrls(entry) : [],
+        customDisplayNames,
+        fleetLabelsByHost,
+      }),
+    };
+  });
 }
 
 export function usePullRequestsSupported() {

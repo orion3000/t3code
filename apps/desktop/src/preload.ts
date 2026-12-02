@@ -137,6 +137,13 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   revealWindow: () => ipcRenderer.invoke(IpcChannels.REVEAL_WINDOW_CHANNEL),
   getPrimaryPasteEnabled: () => primaryPasteEnabled,
+  getFleetEnvironmentLabels: () => {
+    const result: unknown = ipcRenderer.sendSync(IpcChannels.GET_FLEET_ENVIRONMENT_LABELS_CHANNEL);
+    if (!result || typeof result !== "object" || Array.isArray(result)) {
+      return {};
+    }
+    return result as Readonly<Record<string, string>>;
+  },
   getSystemLocale: () => {
     const result = ipcRenderer.sendSync(IpcChannels.GET_SYSTEM_LOCALE_CHANNEL);
     return typeof result === "string" ? result : null;

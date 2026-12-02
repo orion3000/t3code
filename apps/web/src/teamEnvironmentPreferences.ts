@@ -147,3 +147,47 @@ export function planEnvironmentNotificationMuteToggle(input: {
 export function formatSessionRemainingDays(expiresAtMs: number, nowMs: number): number {
   return Math.max(0, Math.ceil((expiresAtMs - nowMs) / (24 * 60 * 60 * 1000)));
 }
+
+export function extractHostnameFromUrl(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl) {
+    return null;
+  }
+  const trimmed = rawUrl.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  try {
+    const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const parsed = new URL(withScheme);
+    const hostname = parsed.hostname.trim().toLowerCase();
+    return hostname.length > 0 ? hostname : null;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveEnvironmentDisplayLabel(input: {
+  readonly environmentId: EnvironmentId;
+  readonly originalLabel: string;
+  readonly candidateUrls?: readonly (string | null | undefined)[];
+  readonly customDisplayNames: Readonly<Record<string, string>>;
+  readonly fleetLabelsByHost: Readonly<Record<string, string>>;
+}): string {
+  const manualOverride = input.customDisplayNames[input.environmentId]?.trim();
+  if (manualOverride && manualOverride.length > 0) {
+    return manualOverride;
+  }
+
+  for (const candidateUrl of input.candidateUrls ?? []) {
+    const hostname = extractHostnameFromUrl(candidateUrl);
+    if (!hostname) {
+      continue;
+    }
+    const rosterLabel = input.fleetLabelsByHost[hostname]?.trim();
+    if (rosterLabel && rosterLabel.length > 0) {
+      return rosterLabel;
+    }
+  }
+
+  return input.originalLabel;
+}

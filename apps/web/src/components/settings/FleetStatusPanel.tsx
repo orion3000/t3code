@@ -5,7 +5,17 @@ import {
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { BellIcon, BellOffIcon, EyeIcon, EyeOffIcon, RefreshCwIcon } from "lucide-react";
+import {
+  BellIcon,
+  BellOffIcon,
+  CheckIcon,
+  EyeIcon,
+  EyeOffIcon,
+  PencilIcon,
+  RefreshCwIcon,
+  RotateCcwIcon,
+  XIcon,
+} from "lucide-react";
 import { useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
@@ -29,12 +39,16 @@ function FleetEnvironmentRow(props: {
   readonly nowMs: number;
   readonly isVisibleInSidebar: boolean;
   readonly isMuted: boolean;
+  readonly hasManualLabel: boolean;
+  readonly onRename: (environmentId: EnvironmentId, nextLabel: string | null) => void;
   readonly onToggleSidebarVisibility: (environmentId: EnvironmentId) => void;
   readonly onToggleMute: (environmentId: EnvironmentId) => void;
   readonly onPingOne: (environmentId: EnvironmentId) => void;
 }) {
   const gt = useGT();
   const { environment } = props;
+  const [editing, setEditing] = useState(false);
+  const [draftLabel, setDraftLabel] = useState(environment.label);
   const sessionState = useAtomValue(
     environmentSession.sessionStateValueAtom(environment.environmentId),
   );
@@ -63,6 +77,25 @@ function FleetEnvironmentRow(props: {
         ? gt("Connecting")
         : gt("Offline");
 
+  const startEditing = () => {
+    setDraftLabel(environment.label);
+    setEditing(true);
+  };
+
+  const commitEdit = () => {
+    const trimmed = draftLabel.trim();
+    props.onRename(environment.environmentId, trimmed.length > 0 ? trimmed : null);
+    setEditing(false);
+  };
+
+  const cancelEdit = () => {
+    setDraftLabel(environment.label);
+    setEditing(false);
+  };
+
+  const originalLabel = environment.originalLabel ?? environment.entry.target.label;
+  const showOriginalHostname = originalLabel.length > 0 && originalLabel !== environment.label;
+
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/60 bg-background/60 px-3 py-2 text-xs">
       <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -73,16 +106,70 @@ function FleetEnvironmentRow(props: {
           className="size-3.5 shrink-0 text-muted-foreground"
         />
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <span className="truncate font-medium text-foreground">{environment.label}</span>
-            <span className="text-muted-foreground">{statusText}</span>
-            {serverVersion ? (
-              <span className="truncate font-mono text-2xs text-muted-foreground">
-                v{serverVersion}
-              </span>
-            ) : null}
-          </div>
+          {editing ? (
+            <div className="flex items-center gap-1">
+              <input
+                type="text"
+                aria-label={gt("Display name for {environment}", {
+                  environment: originalLabel,
+                })}
+                value={draftLabel}
+                onChange={(event) => setDraftLabel(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    commitEdit();
+                  } else if (event.key === "Escape") {
+                    event.preventDefault();
+                    cancelEdit();
+                  }
+                }}
+                placeholder={originalLabel}
+                className="h-6 min-w-0 flex-1 rounded border border-border bg-background px-2 text-xs text-foreground outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+              />
+              <Button
+                size="xs"
+                variant="ghost"
+                aria-label={gt("Save display name")}
+                onClick={commitEdit}
+              >
+                <CheckIcon aria-hidden className="size-3.5" />
+              </Button>
+              <Button
+                size="xs"
+                variant="ghost"
+                aria-label={gt("Cancel rename")}
+                onClick={cancelEdit}
+              >
+                <XIcon aria-hidden className="size-3.5" />
+              </Button>
+              {props.hasManualLabel ? (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  aria-label={gt("Reset display name")}
+                  onClick={() => {
+                    props.onRename(environment.environmentId, null);
+                    setEditing(false);
+                  }}
+                >
+                  <RotateCcwIcon aria-hidden className="size-3.5 text-muted-foreground" />
+                </Button>
+              ) : null}
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <span className="truncate font-medium text-foreground">{environment.label}</span>
+              <span className="text-muted-foreground">{statusText}</span>
+              {serverVersion ? (
+                <span className="truncate font-mono text-2xs text-muted-foreground">
+                  v{serverVersion}
+                </span>
+              ) : null}
+            </div>
+          )}
           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-muted-foreground">
+            {showOriginalHostname ? <span className="truncate">{originalLabel}</span> : null}
             {environment.displayUrl ? (
               <span className="truncate font-mono">{environment.displayUrl}</span>
             ) : null}
@@ -101,6 +188,16 @@ function FleetEnvironmentRow(props: {
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
+        {!editing ? (
+          <Button
+            size="xs"
+            variant="ghost"
+            aria-label={gt("Rename {environment}", { environment: environment.label })}
+            onClick={startEditing}
+          >
+            <PencilIcon aria-hidden className="size-3.5 text-muted-foreground" />
+          </Button>
+        ) : null}
         <Button
           size="xs"
           variant="ghost"
@@ -167,6 +264,11 @@ export function FleetStatusPanel(props: {
   const mutedIds = useUiStateStore((state) => state.mutedEnvironmentIds);
   const unmutedRemotes = useUiStateStore((state) => state.unmutedRemoteEnvironmentIds);
   const setMuteLists = useUiStateStore((state) => state.setEnvironmentNotificationMuteLists);
+  const customDisplayNames = useUiStateStore((state) => state.environmentDisplayNames);
+  const setEnvironmentDisplayName = useUiStateStore((state) => state.setEnvironmentDisplayName);
+  const refreshFleetEnvironmentLabels = useUiStateStore(
+    (state) => state.refreshFleetEnvironmentLabels,
+  );
 
   const remoteEnvironments = props.environments.filter(
     (environment) =>
@@ -216,6 +318,7 @@ export function FleetStatusPanel(props: {
     if (pinging) {
       return;
     }
+    refreshFleetEnvironmentLabels();
     setPinging(true);
     try {
       await Promise.allSettled(
@@ -294,6 +397,8 @@ export function FleetStatusPanel(props: {
               primaryEnvironmentId: props.primaryEnvironmentId,
               preferences: mutePrefs,
             })}
+            hasManualLabel={Boolean(customDisplayNames[environment.environmentId])}
+            onRename={setEnvironmentDisplayName}
             onToggleSidebarVisibility={handleToggleSidebarVisibility}
             onToggleMute={handleToggleMute}
             onPingOne={(environmentId) => {

@@ -2,11 +2,13 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  extractHostnameFromUrl,
   formatSessionRemainingDays,
   isEnvironmentNotificationsMuted,
   planEnvironmentNotificationMuteToggle,
   planSidebarEnvironmentVisibilityChange,
   resolveEffectiveExcludedEnvironmentIds,
+  resolveEnvironmentDisplayLabel,
 } from "./teamEnvironmentPreferences";
 
 const primary = EnvironmentId.make("env-primary");
@@ -131,5 +133,48 @@ describe("teamEnvironmentPreferences", () => {
     const expired = now - 60_000;
     expect(formatSessionRemainingDays(in12Days, now)).toBe(12);
     expect(formatSessionRemainingDays(expired, now)).toBe(0);
+  });
+
+  it("extracts hostnames and resolves environment display names by manual override, fleet roster, then OS label", () => {
+    expect(extractHostnameFromUrl("https://4445OJWI2A.dev.edwin.app/")).toBe(
+      "4445ojwi2a.dev.edwin.app",
+    );
+    expect(extractHostnameFromUrl("321etcq516.dev.edwin.app")).toBe("321etcq516.dev.edwin.app");
+    expect(extractHostnameFromUrl(null)).toBeNull();
+
+    const fleetLabels = {
+      "4445ojwi2a.dev.edwin.app": "Rafael Coleto",
+      "321etcq516.dev.edwin.app": "Baxter Hall",
+    };
+
+    expect(
+      resolveEnvironmentDisplayLabel({
+        environmentId: remoteA,
+        originalLabel: "LEGIONRC WSL (Ubuntu-24.04)",
+        candidateUrls: ["https://4445ojwi2a.dev.edwin.app/"],
+        customDisplayNames: {},
+        fleetLabelsByHost: fleetLabels,
+      }),
+    ).toBe("Rafael Coleto");
+
+    expect(
+      resolveEnvironmentDisplayLabel({
+        environmentId: remoteA,
+        originalLabel: "LEGIONRC WSL (Ubuntu-24.04)",
+        candidateUrls: ["https://4445ojwi2a.dev.edwin.app/"],
+        customDisplayNames: { [remoteA]: "Rafael (WSL)" },
+        fleetLabelsByHost: fleetLabels,
+      }),
+    ).toBe("Rafael (WSL)");
+
+    expect(
+      resolveEnvironmentDisplayLabel({
+        environmentId: remoteB,
+        originalLabel: "DESKTOP-69O0DMO",
+        candidateUrls: ["https://unknown.example.com"],
+        customDisplayNames: {},
+        fleetLabelsByHost: fleetLabels,
+      }),
+    ).toBe("DESKTOP-69O0DMO");
   });
 });
